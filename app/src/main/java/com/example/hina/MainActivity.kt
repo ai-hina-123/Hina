@@ -648,6 +648,7 @@ class MainActivity : Activity(), RecognitionListener {
     private fun stopContinuousListening() {
         continuousListening = false
         listenAfter = false
+        resetFlow()
         speechHandler.removeCallbacks(restartListeningTask)
         recognizer?.cancel()
         recognizer?.destroy()
