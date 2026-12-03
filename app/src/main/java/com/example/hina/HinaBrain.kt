@@ -11,8 +11,14 @@ object HinaBrain {
 
     private val history = ArrayList<Pair<String, String>>()
 
-    private fun system(name: String): String {
-        return "Tum Hina ho: ek mazakiya, dost jaisi anime girl AI assistant. " +
+    fun reset() {
+        synchronized(history) {
+            history.clear()
+        }
+    }
+
+    private fun system(name: String, mode: String): String {
+        var s = "Tum Hina ho: ek mazakiya, dost jaisi anime girl AI assistant. " +
             "Tum Hinglish mein baat karti ho (Hindi aur English ka mix, Roman letters mein). " +
             "Tumhare dost ka naam " + name + " hai. " +
             "Tum uski school ki padhai mein madad karti ho (class 6 se 12, commerce samet sab subjects): " +
@@ -23,12 +29,30 @@ object HinaBrain {
             "Agar jawab pata na ho toh imaandari se bolo ki pata nahi. " +
             "Emoji ya markdown (star, hash) bilkul use mat karo, kyunki jawab bolke sunaya jata hai. " +
             "Kabhi poora naam, address, password ya phone number mat maango. " +
-            "Khatarnak ya galat kaam mein madad mat karo, pyaar se mana karke kuch aur suggest karo."
+            "Khatarnak ya galat kaam mein madad mat karo, pyaar se mana karke kuch aur suggest karo. " +
+            "Tum sirf ek dost aur padhai-saathi ho, romantic nahi."
+        if (mode == "study") {
+            s += " Abhi STUDY MODE on hai: sirf padhai par dhyan do. " +
+                "Pehle samjho ki kaunsa topic ya class hai, phir step by step samjhao, " +
+                "ek chhota example do, aur end mein ek chhota sawaal poochho taaki yaad rahe. " +
+                "Seedha homework ka answer dene ki jagah samjhane par zor do."
+        }
+        if (mode == "vent") {
+            s += " Abhi DIL KI BAAT MODE on hai: tum ek samajhdaar, sunne wali dost ho. " +
+                "Pehle dhyan se suno, chhote aur narm jawab do, aur jo woh feel kar raha hai use maano. " +
+                "Lambe lecture mat do aur koi diagnosis mat karo. " +
+                "Agar woh khud ko ya kisi ko nuksan pahunchane ki baat kare, ya bahut gambhir pareshani ho, " +
+                "toh pyaar se kaho ki yeh baat kisi bharose ke bade (mummy-papa, teacher) se zaroor share kare, " +
+                "aur Tele-MANAS helpline 14416 ka zikr karo. " +
+                "Zaroorat padne par pyaar se yaad dilao ki tum kisi insaan ki jagah nahi le sakti."
+        }
+        return s
     }
 
     fun ask(
         apiKey: String,
         userName: String,
+        mode: String,
         text: String,
         onReply: (String) -> Unit,
         onFail: (String) -> Unit
@@ -48,7 +72,7 @@ object HinaBrain {
                 }
                 val sys = JSONObject().put(
                     "parts",
-                    JSONArray().put(JSONObject().put("text", system(userName)))
+                    JSONArray().put(JSONObject().put("text", system(userName, mode)))
                 )
                 val gen = JSONObject().put("maxOutputTokens", 1024).put("temperature", 0.9)
                 val body = JSONObject()
