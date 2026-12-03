@@ -21,8 +21,6 @@ import android.provider.ContactsContract
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -55,7 +53,6 @@ class MainActivity : Activity(), RecognitionListener {
     private lateinit var input: EditText
     private val imgButtons = ArrayList<Button>()
     private var recognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
     private var micButton: Button? = null
 
     // Yahan apna pehla naam ya nickname likh sakte ho
@@ -499,23 +496,7 @@ class MainActivity : Activity(), RecognitionListener {
         avatar.happy()
         avatar.say("Hello! Main Hina hoon")
 
-        tts = TextToSpeech(this) { st ->
-            if (st == TextToSpeech.SUCCESS) {
-                val r = tts?.setLanguage(Locale("hi", "IN"))
-                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts?.setLanguage(Locale.US)
-                }
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onError(utteranceId: String?) {
-                        runOnUiThread { onSpeechFinished() }
-                    }
-                    override fun onDone(utteranceId: String?) {
-                        runOnUiThread { onSpeechFinished() }
-                    }
-                })
-            }
-        }
+
     }
 
     private fun toggleSettings() {
@@ -730,35 +711,33 @@ class MainActivity : Activity(), RecognitionListener {
         val apiKey = prefs().getString("eleven_key", "") ?: ""
         val voiceId = prefs().getString("eleven_voice_id", "") ?: ""
 
-        if (apiKey.isNotBlank() && voiceId.isNotBlank()) {
-            HinaVoice.speak(
-                this,
-                text,
-                apiKey,
-                voiceId,
-                onDone = {
-                    runOnUiThread { onSpeechFinished() }
-                },
-                onError = {
-                    runOnUiThread {
-                        status.text = "Natural voice unavailable; phone voice use ho rahi hai"
-                        speakWithPhoneVoice(text)
-                    }
-                }
-            )
-        } else {
-            speakWithPhoneVoice(text)
-        }
-    }
-
-    private fun speakWithPhoneVoice(text: String) {
-        val engine = tts
-        if (engine == null) {
+        if (apiKey.isBlank() || voiceId.isBlank()) {
+            status.text = "ElevenLabs setup missing: Settings mein API key aur Voice ID save karo"
+            avatar.setMood(0)
             onSpeechFinished()
             return
         }
-        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hina")
-        if (result == TextToSpeech.ERROR) onSpeechFinished()
+
+        status.text = "Hina ki ElevenLabs voice connect ho rahi hai..."
+        HinaVoice.speak(
+            this,
+            text,
+            apiKey,
+            voiceId,
+            onDone = {
+                runOnUiThread {
+                    status.text = if (continuousListening) "Sun rahi hoon..." else "Mic dabao ya type karke bhejo"
+                    onSpeechFinished()
+                }
+            },
+            onError = { error ->
+                runOnUiThread {
+                    avatar.setMood(0)
+                    status.text = "ElevenLabs voice error: $error"
+                    onSpeechFinished()
+                }
+            }
+        )
     }
 
     private fun show(reply: String) {
@@ -1202,7 +1181,5 @@ class MainActivity : Activity(), RecognitionListener {
         recognizer = null
         HinaVoice.stop()
         super.onDestroy()
-        tts?.stop()
-        tts?.shutdown()
     }
 }
