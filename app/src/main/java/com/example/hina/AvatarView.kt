@@ -1,46 +1,67 @@
 package com.example.hina
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
-import kotlin.math.cos
+import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
 class AvatarView(context: Context) : View(context) {
 
-    private class Bubble(val text: String, val born: Float, val offset: Float)
+    private class Bubble(val text: String, val born: Float, val side: Float)
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
-    private val rect = RectF()
+    private val frame = RectF()
+    private val dst = RectF()
+    private val box = RectF()
     private val bubbles = ArrayList<Bubble>()
+    private val imgs = arrayOfNulls<Bitmap>(4)
+    private val d = context.resources.displayMetrics.density
 
     private var t = 0f
     private var lastNanos = 0L
     private var blinkStart = -1f
     private var nextBlink = 2f
-    private var waveUntil = -1f
-    private var waveK = 0f
+    private var happyUntil = -1f
+    private var mood = 0
+    private var moodSince = 0f
     private var flip = false
 
-    private val hairColor = Color.parseColor("#6C3FC5")
-    private val skinColor = Color.parseColor("#FFDFC4")
-    private val dressColor = Color.parseColor("#00B8D9")
-    private val eyeColor = Color.parseColor("#1B2A6B")
+    init {
+        reloadImages()
+    }
 
-    fun wave() {
-        waveUntil = t + 2.5f
+    // Phone ke andar saved 4 images dobara load karta hai
+    fun reloadImages() {
+        for (i in 0 until 4) {
+            val f = File(context.filesDir, "hina_img_" + i + ".jpg")
+            imgs[i] = if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+        }
+        invalidate()
+    }
+
+    // 0 = calm, 1 = listening, 2 = thinking, 3 = speaking
+    fun setMood(m: Int) {
+        mood = m
+        moodSince = t
+    }
+
+    fun happy() {
+        happyUntil = t + 2.5f
     }
 
     fun say(text: String) {
         var shown = text
-        if (shown.length > 60) shown = shown.substring(0, 60) + "..."
+        if (shown.length > 80) shown = shown.substring(0, 80) + "..."
         flip = !flip
         bubbles.add(Bubble(shown, t, if (flip) -1f else 1f))
         while (bubbles.size > 3) bubbles.removeAt(0)
@@ -56,17 +77,19 @@ class AvatarView(context: Context) : View(context) {
         return listOf(text.substring(0, cut).trim(), text.substring(cut).trim())
     }
 
-    private fun drawArm(canvas: Canvas, sx: Float, sy: Float, deg: Float, len: Float, s: Float) {
-        val rad = Math.toRadians(deg.toDouble())
-        val ex = sx + (cos(rad) * len).toFloat()
-        val ey = sy + (sin(rad) * len).toFloat()
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 6f * s
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.color = skinColor
-        canvas.drawLine(sx, sy, ex, ey, paint)
-        paint.style = Paint.Style.FILL
-        canvas.drawCircle(ex, ey, 4.2f * s, paint)
+    private fun pick(blinking: Boolean): Bitmap? {
+        val base = imgs.firstOrNull { it != null }
+        val open = imgs[0] ?: base
+        val closed = imgs[1] ?: open
+        val glad = imgs[2] ?: open
+        val think = imgs[3] ?: open
+        if (blinking && (mood == 0 || mood == 1) && t >= happyUntil) return closed
+        if (t < happyUntil) return glad
+        if (mood == 2) return think
+        if (mood == 3) {
+            return if ((t / 1.6f).toInt() % 2 == 0) glad else open
+        }
+        return open
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -80,12 +103,13 @@ class AvatarView(context: Context) : View(context) {
         }
         lastNanos = now
 
+        if (mood != 0 && t - moodSince > 40f) mood = 0
+
         val w = width.toFloat()
         val h = height.toFloat()
-        val s = min(w / 100f, h / 125f)
-        val cx = w / 2f + sin(t * 1.1f) * s * 1.2f
-        val headY = h / 2f - 4f * s + sin(t * 2f) * s * 1.5f
-        val neckY = headY + 24f * s
+        val radius = 28f * d
+        val pad = 4f * d
+        frame.set(pad, pad, w - pad, h - pad)
 
         // palak jhapakna
         if (blinkStart < 0f && t >= nextBlink) blinkStart = t
@@ -99,104 +123,69 @@ class AvatarView(context: Context) : View(context) {
             }
         }
 
-        // haath hilana (smooth)
-        val target = if (t < waveUntil) 1f else 0f
-        waveK += (target - waveK) * 0.15f
+        val bmp = pick(blinking)
+        if (bmp != null) {
+            canvas.save()
+            path.reset()
+            path.addRoundRect(frame, radius, radius, Path.Direction.CW)
+            canvas.clipPath(path)
 
-        // peeche halka glow
-        paint.style = Paint.Style.FILL
-        paint.color = Color.parseColor("#12234A")
-        canvas.drawCircle(cx, headY + 20f * s, 46f * s, paint)
+            val breathe = 1.03f + 0.01f * sin(t * 1.6f)
+            val sc = max(frame.width() / bmp.width, frame.height() / bmp.height)
+            val dw = bmp.width * sc
+            val dh = bmp.height * sc
+            val left = frame.left + (frame.width() - dw) / 2f
+            canvas.rotate(sin(t * 0.8f) * 0.4f, frame.centerX(), frame.bottom)
+            canvas.scale(breathe, breathe, frame.centerX(), frame.top)
+            dst.set(left, frame.top, left + dw, frame.top + dh)
+            paint.style = Paint.Style.FILL
+            canvas.drawBitmap(bmp, null, dst, paint)
+            canvas.restore()
+        } else {
+            paint.style = Paint.Style.FILL
+            paint.color = Color.parseColor("#7FDBFF")
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = 16f * d
+            canvas.drawText("Hina ki images chuno", w / 2f, h / 2f - 10f * d, paint)
+            canvas.drawText("Upar gear (Settings) mein jao", w / 2f, h / 2f + 16f * d, paint)
+        }
 
-        // twintails (baal hilte hue)
+        // neon border
         paint.style = Paint.Style.STROKE
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.strokeWidth = 9f * s
-        paint.color = hairColor
-        for (side in intArrayOf(-1, 1)) {
-            val sw1 = sin(t * 2f + side) * 5f * s
-            val sw2 = sin(t * 2f + side + 1f) * 7f * s
-            path.reset()
-            path.moveTo(cx + side * 22f * s, headY - 2f * s)
-            path.quadTo(
-                cx + side * 38f * s + sw1, headY + 24f * s,
-                cx + side * 30f * s + sw2, headY + 55f * s
-            )
-            canvas.drawPath(path, paint)
-        }
+        paint.strokeWidth = 6f * d
+        paint.color = Color.parseColor("#00E5FF")
+        paint.alpha = (40 + 25 * (1 + sin(t * 2f))).toInt()
+        canvas.drawRoundRect(frame, radius, radius, paint)
+        paint.strokeWidth = 1.5f * d
+        paint.color = Color.parseColor("#00E5FF")
+        paint.alpha = 200
+        canvas.drawRoundRect(frame, radius, radius, paint)
+        paint.alpha = 255
 
-        // dress / body
-        paint.style = Paint.Style.FILL
-        paint.color = dressColor
-        rect.set(cx - 19f * s, neckY, cx + 19f * s, neckY + 40f * s)
-        canvas.drawRoundRect(rect, 8f * s, 8f * s, paint)
-
-        // haath
-        val idleSway = sin(t * 1.5f) * 3f
-        drawArm(canvas, cx - 19f * s, neckY + 8f * s, 110f + idleSway, 27f * s, s)
-        val idleA = 70f - idleSway
-        val waveA = -60f + sin(t * 12f) * 20f
-        val rightA = idleA + (waveA - idleA) * waveK
-        drawArm(canvas, cx + 19f * s, neckY + 8f * s, rightA, 27f * s, s)
-
-        // sir
-        paint.style = Paint.Style.FILL
-        paint.color = skinColor
-        canvas.drawCircle(cx, headY, 24f * s, paint)
-
-        // baal upar
-        paint.color = hairColor
-        rect.set(cx - 26f * s, headY - 28f * s, cx + 26f * s, headY + 12f * s)
-        canvas.drawArc(rect, 180f, 180f, true, paint)
-        for (i in -1..1) {
-            val bx = cx + i * 15f * s
-            path.reset()
-            path.moveTo(bx - 9f * s, headY - 9f * s)
-            path.lineTo(bx, headY + 3f * s)
-            path.lineTo(bx + 9f * s, headY - 9f * s)
-            path.close()
-            canvas.drawPath(path, paint)
-        }
-
-        // aankhein
-        val look = sin(t * 0.7f) * 1.5f * s
-        for (side in intArrayOf(-1, 1)) {
-            val ex = cx + side * 10f * s
-            val ey = headY + 8f * s
-            if (blinking) {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 1.6f * s
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.color = eyeColor
-                canvas.drawLine(ex - 5f * s, ey, ex + 5f * s, ey, paint)
-            } else {
-                paint.style = Paint.Style.FILL
-                paint.color = eyeColor
-                rect.set(ex - 4.5f * s + look, ey - 6f * s, ex + 4.5f * s + look, ey + 6f * s)
-                canvas.drawOval(rect, paint)
-                paint.color = Color.WHITE
-                canvas.drawCircle(ex - 1.5f * s + look, ey - 2.5f * s, 1.6f * s, paint)
+        // mood badge
+        val label = if (t < happyUntil) {
+            "Happy"
+        } else {
+            when (mood) {
+                1 -> "Listening"
+                2 -> "Thinking"
+                3 -> "Speaking"
+                else -> "Calm"
             }
         }
-
-        // blush
         paint.style = Paint.Style.FILL
-        paint.color = Color.parseColor("#66FF8FA3")
-        canvas.drawCircle(cx - 17f * s, headY + 16f * s, 3.5f * s, paint)
-        canvas.drawCircle(cx + 17f * s, headY + 16f * s, 3.5f * s, paint)
-
-        // muskaan
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.3f * s
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.color = Color.parseColor("#C0505F")
-        rect.set(cx - 4f * s, headY + 14f * s, cx + 4f * s, headY + 20f * s)
-        canvas.drawArc(rect, 20f, 140f, false, paint)
-
-        // ribbon
-        paint.style = Paint.Style.FILL
-        paint.color = Color.parseColor("#FF4D8D")
-        canvas.drawCircle(cx + 18f * s, headY - 20f * s, 4f * s, paint)
+        paint.textAlign = Paint.Align.LEFT
+        paint.textSize = 13f * d
+        val tw0 = paint.measureText(label)
+        val bx = frame.right - tw0 - 34f * d
+        val by = frame.bottom - 40f * d
+        box.set(bx - 10f * d, by - 20f * d, bx + tw0 + 24f * d, by + 8f * d)
+        paint.color = Color.parseColor("#CC0F2250")
+        canvas.drawRoundRect(box, 14f * d, 14f * d, paint)
+        paint.color = Color.parseColor("#00E5FF")
+        canvas.drawCircle(bx, by - 6f * d, 4f * d, paint)
+        paint.color = Color.WHITE
+        canvas.drawText(label, bx + 10f * d, by - 1f * d, paint)
 
         // floating text bubbles
         val iter = bubbles.iterator()
@@ -209,25 +198,25 @@ class AvatarView(context: Context) : View(context) {
             }
             val alpha = if (age > 3f) ((4f - age) * 255f).toInt() else 255
             val lines = wrap(b.text)
-            paint.textSize = 4.6f * s
+            paint.textSize = 15f * d
+            paint.textAlign = Paint.Align.LEFT
             var tw = 0f
             for (ln in lines) tw = max(tw, paint.measureText(ln))
-            val lh = 6f * s
-            val top = headY - 40f * s - age * 5f * s
-            var x = cx + b.offset * 12f * s - tw / 2f
-            x = max(5f * s, min(x, w - tw - 5f * s))
-            rect.set(x - 3f * s, top, x + tw + 3f * s, top + lh * lines.size + 1.5f * s)
-
+            val lh = 20f * d
+            val top = h * 0.30f - age * 22f * d
+            var x = w / 2f + b.side * w * 0.12f - tw / 2f
+            x = max(12f * d, min(x, w - tw - 12f * d))
+            box.set(x - 10f * d, top, x + tw + 10f * d, top + lh * lines.size + 8f * d)
             paint.style = Paint.Style.FILL
             paint.color = Color.parseColor("#1E3A6E")
-            paint.alpha = alpha * 220 / 255
-            canvas.drawRoundRect(rect, 3f * s, 3f * s, paint)
-
+            paint.alpha = alpha * 225 / 255
+            canvas.drawRoundRect(box, 12f * d, 12f * d, paint)
             paint.color = Color.WHITE
             paint.alpha = alpha
             for (i in lines.indices) {
-                canvas.drawText(lines[i], x, top + lh * (i + 1) - 0.5f * s, paint)
+                canvas.drawText(lines[i], x, top + lh * (i + 1), paint)
             }
+            paint.alpha = 255
         }
 
         postInvalidateOnAnimation()
