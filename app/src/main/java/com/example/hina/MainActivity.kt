@@ -21,6 +21,8 @@ import android.provider.ContactsContract
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -53,6 +55,8 @@ class MainActivity : Activity(), RecognitionListener {
     private lateinit var input: EditText
     private val imgButtons = ArrayList<Button>()
     private var recognizer: SpeechRecognizer? = null
+    private var localTts: TextToSpeech? = null
+    @Volatile private var localTtsReady = false
     private var micButton: Button? = null
 
     // Yahan apna pehla naam ya nickname likh sakte ho
@@ -252,61 +256,20 @@ class MainActivity : Activity(), RecognitionListener {
         }
         col.addView(saveBtn)
 
-        val voiceTitle = makeLabel("Natural voice (ElevenLabs)", 15f, "#7FDBFF")
+        val voiceTitle = makeLabel("Free offline neural voice (HayaiTTS)", 15f, "#7FDBFF")
         voiceTitle.setPadding(0, dp(24), 0, dp(4))
         col.addView(voiceTitle)
 
-        val voiceStatus = makeLabel(
-            if ((prefs().getString("eleven_key", "") ?: "").isNotEmpty() &&
-                (prefs().getString("eleven_voice_id", "") ?: "").isNotEmpty()
-            ) "ElevenLabs voice saved ✅" else "ElevenLabs abhi set nahi hai",
+        val voiceInfo = makeLabel(
+            "Hina ab phone ke selected Text-to-Speech engine se bolegi. Better neural voice ke liye HayaiTTS install karo, phir Android Text-to-speech settings mein HayaiTTS select karke Hindi female voice download karo. Suggested Hindi voice: Priyamvada (Piper).",
             13f,
             "#B0BEC5"
         )
-        col.addView(voiceStatus)
+        col.addView(voiceInfo)
 
-        val elevenKeyBox = EditText(this)
-        elevenKeyBox.hint = "ElevenLabs API key (private)"
-        elevenKeyBox.setHintTextColor(Color.GRAY)
-        elevenKeyBox.setTextColor(Color.WHITE)
-        elevenKeyBox.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        elevenKeyBox.setSingleLine(true)
-        col.addView(elevenKeyBox)
-
-        val elevenVoiceBox = EditText(this)
-        elevenVoiceBox.hint = "ElevenLabs Voice ID"
-        elevenVoiceBox.setHintTextColor(Color.GRAY)
-        elevenVoiceBox.setTextColor(Color.WHITE)
-        elevenVoiceBox.setSingleLine(true)
-        col.addView(elevenVoiceBox)
-
-        val saveVoiceBtn = makeButton("ElevenLabs voice save karo")
-        saveVoiceBtn.setOnClickListener {
-            val apiKey = elevenKeyBox.text.toString().trim()
-            val voiceId = elevenVoiceBox.text.toString().trim()
-            if (apiKey.isNotEmpty() && voiceId.isNotEmpty()) {
-                prefs().edit()
-                    .putString("eleven_key", apiKey)
-                    .putString("eleven_voice_id", voiceId)
-                    .apply()
-                elevenKeyBox.setText("")
-                elevenVoiceBox.setText("")
-                voiceStatus.text = "ElevenLabs voice saved ✅"
-            } else {
-                voiceStatus.text = "API key aur Voice ID dono bharo"
-            }
-        }
-        col.addView(saveVoiceBtn)
-
-        val testVoiceBtn = makeButton("Natural voice test")
+        val testVoiceBtn = makeButton("Hina offline voice test")
         testVoiceBtn.setOnClickListener {
-            val apiKey = prefs().getString("eleven_key", "") ?: ""
-            val voiceId = prefs().getString("eleven_voice_id", "") ?: ""
-            if (apiKey.isBlank() || voiceId.isBlank()) {
-                voiceStatus.text = "Pehle API key aur Voice ID save karo"
-            } else {
-                speak("Namaste! Main Hina hoon. Ab meri awaaz natural honi chahiye.")
-            }
+            speak("Namaste! Main Hina hoon. Ab main offline voice mein baat kar sakti hoon.")
         }
         col.addView(testVoiceBtn)
 
@@ -708,36 +671,69 @@ class MainActivity : Activity(), RecognitionListener {
 
     private fun speak(text: String) {
         avatar.setMood(3)
-        val apiKey = prefs().getString("eleven_key", "") ?: ""
-        val voiceId = prefs().getString("eleven_voice_id", "") ?: ""
+        HinaVoice.stop()
+        status.text = "Hina ki offline voice ready ho rahi hai..."
 
-        if (apiKey.isBlank() || voiceId.isBlank()) {
-            status.text = "ElevenLabs setup missing: Settings mein API key aur Voice ID save karo"
-            avatar.setMood(0)
-            onSpeechFinished()
-            return
-        }
-
-        status.text = "Hina ki ElevenLabs voice connect ho rahi hai..."
-        HinaVoice.speak(
-            this,
-            text,
-            apiKey,
-            voiceId,
-            onDone = {
+        if (localTts == null) {
+            localTts = TextToSpeech(this) { result ->
                 runOnUiThread {
+                    if (result == TextToSpeech.SUCCESS) {
+                        val engine = localTts
+                        val languageResult = engine?.setLanguage(Locale("hi", "IN"))
+                        engine?.setSpeechRate(0.92f)
+                        engine?.setPitch(1.12f)
+                        localTtsReady = engine != null &&
+                            languageResult != TextToSpeech.LANG_MISSING_DATA &&
+                            languageResult != TextToSpeech.LANG_NOT_SUPPORTED
+                        if (localTtsReady) {
+                            speakWithOfflineEngine(text)
+                        } else {
+                            avatar.setMood(0)
+                            status.text = "Hindi voice installed nahi hai. HayaiTTS mein Hindi female voice download karo."
+                            onSpeechFinished()
+                        }
+                    } else {
+                        avatar.setMood(0)
+                        status.text = "Phone ka TTS engine start nahi hua."
+                        onSpeechFinished()
+                    }
+                }
+            }
+        } else if (localTtsReady) {
+            speakWithOfflineEngine(text)
+        } else {
+            status.text = "Offline voice engine abhi load ho raha hai..."
+        }
+    }
+
+    private fun speakWithOfflineEngine(text: String) {
+        val engine = localTts ?: return
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+
+            override fun onDone(utteranceId: String?) {
+                runOnUiThread {
+                    avatar.setMood(0)
                     status.text = if (continuousListening) "Sun rahi hoon..." else "Mic dabao ya type karke bhejo"
                     onSpeechFinished()
                 }
-            },
-            onError = { error ->
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
                 runOnUiThread {
                     avatar.setMood(0)
-                    status.text = "ElevenLabs voice error: $error"
+                    status.text = "Offline voice playback error. TTS settings mein voice check karo."
                     onSpeechFinished()
                 }
             }
-        )
+        })
+        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hina-${System.currentTimeMillis()}")
+        if (result == TextToSpeech.ERROR) {
+            avatar.setMood(0)
+            status.text = "Voice play nahi hui. HayaiTTS engine aur Hindi voice check karo."
+            onSpeechFinished()
+        }
     }
 
     private fun show(reply: String) {
@@ -1180,6 +1176,9 @@ class MainActivity : Activity(), RecognitionListener {
         recognizer?.destroy()
         recognizer = null
         HinaVoice.stop()
+        localTts?.stop()
+        localTts?.shutdown()
+        localTts = null
         super.onDestroy()
     }
 }
