@@ -56,6 +56,7 @@ class MainActivity : Activity(), RecognitionListener {
     private val imgButtons = ArrayList<Button>()
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
+    private var micButton: Button? = null
 
     // Yahan apna pehla naam ya nickname likh sakte ho
     private val userName = "dost"
@@ -73,6 +74,17 @@ class MainActivity : Activity(), RecognitionListener {
 
     @Volatile
     private var listenAfter = false
+
+    @Volatile
+    private var continuousListening = false
+
+    private var lastGentlePromptAt = 0L
+    private val speechHandler = Handler(Looper.getMainLooper())
+    private val restartListeningTask = Runnable {
+        if (continuousListening || listenAfter || state != 0) {
+            startListening()
+        }
+    }
 
     private val imgLabels = arrayOf(
         "1. Normal (aankhein khuli)",
@@ -243,6 +255,64 @@ class MainActivity : Activity(), RecognitionListener {
         }
         col.addView(saveBtn)
 
+        val voiceTitle = makeLabel("Natural voice (ElevenLabs)", 15f, "#7FDBFF")
+        voiceTitle.setPadding(0, dp(24), 0, dp(4))
+        col.addView(voiceTitle)
+
+        val voiceStatus = makeLabel(
+            if ((prefs().getString("eleven_key", "") ?: "").isNotEmpty() &&
+                (prefs().getString("eleven_voice_id", "") ?: "").isNotEmpty()
+            ) "ElevenLabs voice saved ✅" else "ElevenLabs abhi set nahi hai",
+            13f,
+            "#B0BEC5"
+        )
+        col.addView(voiceStatus)
+
+        val elevenKeyBox = EditText(this)
+        elevenKeyBox.hint = "ElevenLabs API key (private)"
+        elevenKeyBox.setHintTextColor(Color.GRAY)
+        elevenKeyBox.setTextColor(Color.WHITE)
+        elevenKeyBox.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        elevenKeyBox.setSingleLine(true)
+        col.addView(elevenKeyBox)
+
+        val elevenVoiceBox = EditText(this)
+        elevenVoiceBox.hint = "ElevenLabs Voice ID"
+        elevenVoiceBox.setHintTextColor(Color.GRAY)
+        elevenVoiceBox.setTextColor(Color.WHITE)
+        elevenVoiceBox.setSingleLine(true)
+        col.addView(elevenVoiceBox)
+
+        val saveVoiceBtn = makeButton("ElevenLabs voice save karo")
+        saveVoiceBtn.setOnClickListener {
+            val apiKey = elevenKeyBox.text.toString().trim()
+            val voiceId = elevenVoiceBox.text.toString().trim()
+            if (apiKey.isNotEmpty() && voiceId.isNotEmpty()) {
+                prefs().edit()
+                    .putString("eleven_key", apiKey)
+                    .putString("eleven_voice_id", voiceId)
+                    .apply()
+                elevenKeyBox.setText("")
+                elevenVoiceBox.setText("")
+                voiceStatus.text = "ElevenLabs voice saved ✅"
+            } else {
+                voiceStatus.text = "API key aur Voice ID dono bharo"
+            }
+        }
+        col.addView(saveVoiceBtn)
+
+        val testVoiceBtn = makeButton("Natural voice test")
+        testVoiceBtn.setOnClickListener {
+            val apiKey = prefs().getString("eleven_key", "") ?: ""
+            val voiceId = prefs().getString("eleven_voice_id", "") ?: ""
+            if (apiKey.isBlank() || voiceId.isBlank()) {
+                voiceStatus.text = "Pehle API key aur Voice ID save karo"
+            } else {
+                speak("Namaste! Main Hina hoon. Ab meri awaaz natural honi chahiye.")
+            }
+        }
+        col.addView(testVoiceBtn)
+
         val imgTitle = makeLabel("Hina ki 4 images (gallery se chuno)", 15f, "#7FDBFF")
         imgTitle.setPadding(0, dp(24), 0, dp(4))
         col.addView(imgTitle)
@@ -389,9 +459,20 @@ class MainActivity : Activity(), RecognitionListener {
         send.setOnClickListener { sendTyped() }
 
         val mic = makeButton("🎙️")
+        micButton = mic
         mic.setPadding(0, 0, 0, 0)
         mic.background = roundBg("#0097A7", "#00E5FF", 28)
-        mic.setOnClickListener { startListening() }
+        mic.setOnClickListener {
+            if (continuousListening) {
+                stopContinuousListening()
+                status.text = "Mic band hai"
+            } else {
+                continuousListening = true
+                listenAfter = false
+                micButton?.text = "⏹️"
+                startListening()
+            }
+        }
 
         val lpSmall = LinearLayout.LayoutParams(dp(46), dp(46))
         lpSmall.setMargins(dp(2), 0, dp(2), 0)
@@ -426,13 +507,11 @@ class MainActivity : Activity(), RecognitionListener {
                 }
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
-                    override fun onError(utteranceId: String?) {}
+                    override fun onError(utteranceId: String?) {
+                        runOnUiThread { onSpeechFinished() }
+                    }
                     override fun onDone(utteranceId: String?) {
-                        runOnUiThread { avatar.setMood(0) }
-                        if (listenAfter) {
-                            listenAfter = false
-                            Handler(Looper.getMainLooper()).postDelayed({ startListening() }, 400)
-                        }
+                        runOnUiThread { onSpeechFinished() }
                     }
                 })
             }
@@ -561,30 +640,69 @@ class MainActivity : Activity(), RecognitionListener {
     }
     // ---------- Sunna aur bolna ----------
 
+    private fun scheduleListening(delayMs: Long = 450L) {
+        speechHandler.removeCallbacks(restartListeningTask)
+        speechHandler.postDelayed(restartListeningTask, delayMs)
+    }
+
+    private fun stopContinuousListening() {
+        continuousListening = false
+        listenAfter = false
+        speechHandler.removeCallbacks(restartListeningTask)
+        recognizer?.cancel()
+        recognizer?.destroy()
+        recognizer = null
+        micButton?.text = "🎙️"
+        avatar.setMood(0)
+    }
+
+    private fun onSpeechFinished() {
+        avatar.setMood(0)
+        if (continuousListening || listenAfter || state != 0) {
+            listenAfter = false
+            scheduleListening(450L)
+        }
+    }
+
     private fun startListening() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.text = "Is phone mein speech recognition nahi mila"
+            status.text = "Is phone mein speech recognition available nahi hai"
+            stopContinuousListening()
             return
         }
-        // Har baar naya recognizer, taaki mic atke nahi
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this)
-        recognizer?.setRecognitionListener(this)
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        intent.putExtra(
-            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-        )
-        // Contact ka naam English spelling mein sunne ke liye
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (state == 1) "en-IN" else "hi-IN")
-        recognizer?.startListening(intent)
-        avatar.setMood(1)
-        status.text = "Sun rahi hoon..."
+        // Android SpeechRecognizer ek utterance ke baad session complete karta hai.
+        // Isliye har result/error ke baad ek naya session start karte hain.
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer?.setRecognitionListener(this)
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            intent.putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (state == 1) "en-IN" else "hi-IN")
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+
+            recognizer?.startListening(intent)
+            avatar.setMood(1)
+            micButton?.text = if (continuousListening) "⏹️" else "🎙️"
+            status.text = if (continuousListening) {
+                "Sun rahi hoon... rokne ke liye Stop bolo"
+            } else {
+                "Sun rahi hoon..."
+            }
+        } catch (e: Exception) {
+            status.text = "Mic dobara start kar rahi hoon..."
+            if (continuousListening || state != 0) scheduleListening(1000L)
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -601,19 +719,51 @@ class MainActivity : Activity(), RecognitionListener {
         if (granted) {
             startListening()
         } else {
-            status.text = "Mic ki permission chahiye"
+            stopContinuousListening()
+            status.text = "Mic permission allow karni hogi"
         }
     }
 
     private fun speak(text: String) {
         avatar.setMood(3)
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hina")
+        val apiKey = prefs().getString("eleven_key", "") ?: ""
+        val voiceId = prefs().getString("eleven_voice_id", "") ?: ""
+
+        if (apiKey.isNotBlank() && voiceId.isNotBlank()) {
+            HinaVoice.speak(
+                this,
+                text,
+                apiKey,
+                voiceId,
+                onDone = {
+                    runOnUiThread { onSpeechFinished() }
+                },
+                onError = {
+                    runOnUiThread {
+                        status.text = "Natural voice unavailable; phone voice use ho rahi hai"
+                        speakWithPhoneVoice(text)
+                    }
+                }
+            )
+        } else {
+            speakWithPhoneVoice(text)
+        }
+    }
+
+    private fun speakWithPhoneVoice(text: String) {
+        val engine = tts
+        if (engine == null) {
+            onSpeechFinished()
+            return
+        }
+        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hina")
+        if (result == TextToSpeech.ERROR) onSpeechFinished()
     }
 
     private fun show(reply: String) {
         replyView.text = reply
         avatar.say(reply)
-        status.text = "Mic dabao ya type karke bhejo"
+        status.text = if (continuousListening) "Hina bol rahi hai..." else "Mic dabao ya type karke bhejo"
         speak(reply)
     }
 
@@ -626,8 +776,25 @@ class MainActivity : Activity(), RecognitionListener {
         process(t)
     }
 
+    private fun isStopListeningCommand(text: String): Boolean {
+        val value = text.lowercase(Locale.ROOT).trim().replace(Regex("[.!?]+$"), "")
+        val phrases = listOf(
+            "stop", "stop listening", "stop mic", "mic band karo", "mic band kar do",
+            "microphone band karo", "sunna band karo", "sunna band kar do",
+            "bas karo", "bas ab", "ruko", "ruk jao",
+            "रुको", "बस करो", "माइक बंद करो", "सुनना बंद करो"
+        )
+        return phrases.any { value == it || value.endsWith(" " + it) }
+    }
+
     private fun process(text: String) {
         subtitle.text = "YOU: " + text
+        if (isStopListeningCommand(text)) {
+            stopContinuousListening()
+            resetFlow()
+            show("Theek hai, maine sunna band kar diya.")
+            return
+        }
         val local = handle(text)
         if (local != null) {
             show(local)
@@ -963,9 +1130,10 @@ class MainActivity : Activity(), RecognitionListener {
         retries = 0
         val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
         val text = list?.firstOrNull()
-        if (text.isNullOrEmpty()) {
+        if (text.isNullOrBlank()) {
             avatar.setMood(0)
-            status.text = "Kuch sunai nahi diya"
+            status.text = "Ji, ek baar phir boliye..."
+            if (continuousListening) scheduleListening(400L)
             return
         }
         process(text)
@@ -973,24 +1141,47 @@ class MainActivity : Activity(), RecognitionListener {
 
     override fun onError(error: Int) {
         avatar.setMood(0)
-        // Flow ke beech mein ho toh khud 2 baar dobara sunti hai
+
+        if (continuousListening) {
+            // Khamoshi/no-match par bina baar-baar bole chupchaap naya session shuru karo.
+            if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                error == SpeechRecognizer.ERROR_NO_MATCH
+            ) {
+                status.text = "Ji, main sun rahi hoon. Boliye..."
+                scheduleListening(400L)
+                return
+            }
+
+            val now = System.currentTimeMillis()
+            if (now - lastGentlePromptAt >= 12000L) {
+                lastGentlePromptAt = now
+                status.text = "Ji, ek baar phir boliye..."
+                speak("Ji, ek baar phir boliye.")
+            } else {
+                status.text = "Mic dobara connect kar rahi hoon..."
+                scheduleListening(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1000L else 700L)
+            }
+            return
+        }
+
+        // WhatsApp jaise multi-step flow mein limited retry rakho.
         if (state != 0) {
             if (retries < 2) {
                 retries++
-                status.text = "Dobara bolo..."
-                Handler(Looper.getMainLooper()).postDelayed({ startListening() }, 300)
+                status.text = "Ji, ek baar phir boliye..."
+                scheduleListening(450L)
                 return
             }
             resetFlow()
             listenAfter = false
             status.text = "Mic dabao ya type karke bhejo"
-            speak("Theek hai, cancel kar diya. Dobara bolo.")
+            speak("Koi baat nahi. Jab ready ho, dobara bol dena.")
             return
         }
-        status.text = "Samajh nahi aaya (error $error). Dobara try karo."
-        avatar.say("Samajh nahi aaya, dobara bolo")
-        listenAfter = false
-        speak("Mujhe samajh nahi aaya")
+
+        status.text = "Ji, ek baar phir boliye."
+        avatar.say("Ji, ek baar phir boliye")
+        speak("Ji, ek baar phir boliye.")
     }
 
     override fun onPartialResults(partialResults: Bundle?) {}
@@ -1002,8 +1193,14 @@ class MainActivity : Activity(), RecognitionListener {
     override fun onEvent(eventType: Int, params: Bundle?) {}
 
     override fun onDestroy() {
-        super.onDestroy()
+        continuousListening = false
+        listenAfter = false
+        speechHandler.removeCallbacks(restartListeningTask)
+        recognizer?.cancel()
         recognizer?.destroy()
+        recognizer = null
+        HinaVoice.stop()
+        super.onDestroy()
         tts?.stop()
         tts?.shutdown()
     }
