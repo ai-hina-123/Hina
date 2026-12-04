@@ -733,7 +733,8 @@ class MainActivity : Activity(), RecognitionListener {
         if (current.isNotEmpty()) chunks.add(current.toString())
         if (chunks.isEmpty()) return
 
-        val lastUtteranceId = "hina-${System.currentTimeMillis()}-${chunks.size - 1}"
+        val utterancePrefix = "hina-${System.currentTimeMillis()}"
+        val lastUtteranceId = "$utterancePrefix-${chunks.size - 1}"
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
 
@@ -761,7 +762,7 @@ class MainActivity : Activity(), RecognitionListener {
 
         for ((index, chunk) in chunks.withIndex()) {
             val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            val utteranceId = "hina-${System.currentTimeMillis()}-$index"
+            val utteranceId = "$utterancePrefix-$index"
             val result = engine.speak(chunk, queueMode, null, utteranceId)
             if (result == TextToSpeech.ERROR) {
                 engine.stop()
