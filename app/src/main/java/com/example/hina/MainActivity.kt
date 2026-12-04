@@ -680,8 +680,8 @@ class MainActivity : Activity(), RecognitionListener {
                     if (result == TextToSpeech.SUCCESS) {
                         val engine = localTts
                         val languageResult = engine?.setLanguage(Locale("hi", "IN"))
-                        engine?.setSpeechRate(0.92f)
-                        engine?.setPitch(1.12f)
+                        engine?.setSpeechRate(0.84f)
+                        engine?.setPitch(1.08f)
                         localTtsReady = engine != null &&
                             languageResult != TextToSpeech.LANG_MISSING_DATA &&
                             languageResult != TextToSpeech.LANG_NOT_SUPPORTED
@@ -708,31 +708,68 @@ class MainActivity : Activity(), RecognitionListener {
 
     private fun speakWithOfflineEngine(text: String) {
         val engine = localTts ?: return
+
+        // Long replies ko chhote natural sentence-parts mein bolna, taaki TTS beech mein na atke.
+        val chunks = mutableListOf<String>()
+        val sentences = text.trim().split(Regex("(?<=[.!?।])\\s+"))
+        var current = StringBuilder()
+
+        for (sentence in sentences) {
+            val words = sentence.trim().split(Regex("\\s+"))
+            for (word in words) {
+                if (word.isBlank()) continue
+                if (current.isNotEmpty() && current.length + word.length + 1 > 220) {
+                    chunks.add(current.toString())
+                    current = StringBuilder()
+                }
+                if (current.isNotEmpty()) current.append(' ')
+                current.append(word)
+            }
+            if (current.isNotEmpty() && current.length > 0) {
+                chunks.add(current.toString())
+                current = StringBuilder()
+            }
+        }
+        if (current.isNotEmpty()) chunks.add(current.toString())
+        if (chunks.isEmpty()) return
+
+        val lastUtteranceId = "hina-${System.currentTimeMillis()}-${chunks.size - 1}"
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
 
             override fun onDone(utteranceId: String?) {
-                runOnUiThread {
-                    avatar.setMood(0)
-                    status.text = if (continuousListening) "Sun rahi hoon..." else "Mic dabao ya type karke bhejo"
-                    onSpeechFinished()
+                if (utteranceId == lastUtteranceId) {
+                    runOnUiThread {
+                        avatar.setMood(0)
+                        status.text = if (continuousListening) "Sun rahi hoon..." else "Mic dabao ya type karke bhejo"
+                        onSpeechFinished()
+                    }
                 }
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                runOnUiThread {
-                    avatar.setMood(0)
-                    status.text = "Offline voice playback error. TTS settings mein voice check karo."
-                    onSpeechFinished()
+                if (utteranceId == lastUtteranceId) {
+                    runOnUiThread {
+                        avatar.setMood(0)
+                        status.text = "Offline voice playback error. TTS settings mein voice check karo."
+                        onSpeechFinished()
+                    }
                 }
             }
         })
-        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hina-${System.currentTimeMillis()}")
-        if (result == TextToSpeech.ERROR) {
-            avatar.setMood(0)
-            status.text = "Voice play nahi hui. HayaiTTS engine aur Hindi voice check karo."
-            onSpeechFinished()
+
+        for ((index, chunk) in chunks.withIndex()) {
+            val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val utteranceId = "hina-${System.currentTimeMillis()}-$index"
+            val result = engine.speak(chunk, queueMode, null, utteranceId)
+            if (result == TextToSpeech.ERROR) {
+                engine.stop()
+                avatar.setMood(0)
+                status.text = "Voice play nahi hui. Phone ke Text-to-speech settings mein voice check karo."
+                onSpeechFinished()
+                return
+            }
         }
     }
 
