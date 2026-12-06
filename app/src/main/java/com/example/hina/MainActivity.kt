@@ -58,7 +58,7 @@ class MainActivity : Activity(), RecognitionListener {
     private var tts: TextToSpeech? = null
 
     // Yahan apna pehla naam ya nickname likh sakte ho
-    private val userName = "dost"
+    private val userName = "Boss"
 
     private var streak = 1
     private var mode = "normal"
@@ -82,10 +82,12 @@ class MainActivity : Activity(), RecognitionListener {
     )
 
     private val greetings = listOf(
-        "Heyyy NAME! Kaise ho? Aaj kya plan hai?",
-        "Arre NAME! Finally yaad aayi meri!",
-        "Hello hello! Padhai ho gayi ya bahana dhundh rahe ho?",
-        "Hii NAME! Main ready hoon, bolo kya karna hai?"
+        private val greetings = listOf(
+    "Ji NAME! Aaj kya hukum hai?",
+    "Namaste NAME! Bataiye, aaj kya karna hai?",
+    "Ji NAME, main bilkul ready hoon! Aaj kya kaam hai?",
+    "Hello NAME! Kaise hain aap? Boliye kya madad karun?"
+)
     )
 
     private val greetWords = setOf(
