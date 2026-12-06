@@ -9,41 +9,63 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 object GeminiVoice {
+    // Awaaz ya model badalna ho toh sirf yeh 3 lines badlo
     const val MODEL = "gemini-3.8-flash-lite-tts"
     const val VOICE = "Achernar"
     const val STYLE = ""
+    // Isse lambe jawab phone ki awaaz mein bolenge (Gemini ki free limit bachane ke liye)
+    const val MAX_CHARS = 450
 
     @Volatile
     private var generation = 0
 
+    // Aakhri galti ka naam (screen par dikhane ke liye)
     @Volatile
     var lastError: String = ""
-        private set
+
+    // 429 aane par kuch der Gemini ko dobara nahi bulate
+    @Volatile
+    private var blockedUntil = 0L
 
     private class Piece(val pcm: ByteArray?, val failedText: String?, val rate: Int)
 
+    // Chal rahi awaaz rok deta hai
     fun stop() {
         generation++
     }
 
     fun speak(apiKey: String, text: String, onFail: (String) -> Unit, onDone: () -> Unit) {
-        lastError = ""
         generation++
         val my = generation
+        lastError = ""
+        if (System.currentTimeMillis() < blockedUntil) {
+            lastError = "error 429"
+            onFail(text)
+            return
+        }
+        if (text.length > MAX_CHARS) {
+            lastError = "lamba jawab"
+            onFail(text)
+            return
+        }
         val chunks = split(text)
         val queue = LinkedBlockingQueue<Piece>()
 
+        // Ek thread tukde-tukde mein awaaz banata hai
         Thread {
             var i = 0
             while (i < chunks.size && my == generation) {
                 try {
                     val r = fetch(apiKey, chunks[i])
-                    val cleanPcm = applyFade(r.first, r.second)
-                    queue.put(Piece(cleanPcm, null, r.second))
+                    queue.put(Piece(r.first, null, r.second))
                 } catch (e: Exception) {
                     lastError = e.message ?: e.javaClass.simpleName
+                    if (lastError == "error 429") {
+                        blockedUntil = System.currentTimeMillis() + 120000L
+                    }
                     val rest = chunks.subList(i, chunks.size).joinToString(" ")
                     queue.put(Piece(null, rest, 24000))
                     return@Thread
@@ -53,16 +75,41 @@ object GeminiVoice {
             queue.put(Piece(null, null, 24000))
         }.start()
 
+        // Dusra thread jaise-jaise awaaz aati hai, bajata jata hai
         Thread {
+            var track: AudioTrack? = null
+            var frames = 0
             var failed = false
+            // 60 millisecond ki khaamoshi (24000 Hz, mono, 16 bit)
+            val silence = ByteArray(2880)
             try {
                 while (my == generation) {
-                    val p = queue.take()
+                    val p = queue.poll(40, TimeUnit.MILLISECONDS)
+                    if (p == null) {
+                        // Agle tukde ka intezaar: khaamoshi bharte raho, taaki garaj ya khich-khich na aaye
+                        val st = track
+                        if (st != null) {
+                            val sw = st.write(silence, 0, silence.size)
+                            if (sw > 0) frames += sw / 2
+                        }
+                        continue
+                    }
                     val pcm = p.pcm
                     if (pcm != null) {
-                        if (pcm.size >= 2) {
-                            playStatic(pcm, p.rate, my)
+                        var t = track
+                        if (t == null) {
+                            t = makeTrack(p.rate)
+                            t.play()
+                            track = t
                         }
+                        var off = 0
+                        while (off < pcm.size && my == generation) {
+                            val n = minOf(4096, pcm.size - off)
+                            val w = t.write(pcm, off, n)
+                            if (w <= 0) break
+                            off += w
+                        }
+                        frames += pcm.size / 2
                     } else {
                         val rest = p.failedText
                         if (rest != null) {
@@ -72,15 +119,31 @@ object GeminiVoice {
                         break
                     }
                 }
-            } catch (_: Exception) {
+                val t2 = track
+                if (t2 != null && my == generation) {
+                    t2.stop()
+                    var waited = 0
+                    while (t2.playbackHeadPosition < frames && my == generation && waited < 800) {
+                        Thread.sleep(50)
+                        waited++
+                    }
+                }
+            } catch (e: Exception) {
+            } finally {
+                try {
+                    track?.release()
+                } catch (e: Exception) {
+                }
             }
             if (my == generation && !failed) onDone()
         }.start()
     }
 
-    private fun playStatic(pcm: ByteArray, rate: Int, my: Int) {
-        val totalFrames = pcm.size / 2
-        val track = AudioTrack.Builder()
+    private fun makeTrack(rate: Int): AudioTrack {
+        val minBuf = AudioTrack.getMinBufferSize(
+            rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        return AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -94,72 +157,14 @@ object GeminiVoice {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(pcm.size)
-            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(minBuf * 4)
+            .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
-
-        try {
-            track.write(pcm, 0, pcm.size)
-            track.play()
-            val expectedMs = totalFrames * 1000L / rate.toLong()
-            var waited = 0L
-            while (my == generation && track.playbackHeadPosition < totalFrames && waited < expectedMs + 1500L) {
-                Thread.sleep(30)
-                waited += 30
-            }
-        } finally {
-            try {
-                track.stop()
-            } catch (_: Exception) {
-            }
-            try {
-                track.release()
-            } catch (_: Exception) {
-            }
-        }
     }
 
-    private fun applyFade(pcm: ByteArray, rate: Int): ByteArray {
-        val evenLen = pcm.size - (pcm.size % 2)
-        if (evenLen <= 0) return ByteArray(0)
-        val out = if (evenLen == pcm.size) pcm else pcm.copyOf(evenLen)
-        val totalSamples = out.size / 2
-        val fadeSamples = minOf(rate / 100, totalSamples / 4)
-        for (i in 0 until fadeSamples) {
-            val gain = i.toFloat() / fadeSamples.toFloat()
-            scaleSample(out, i, gain)
-            scaleSample(out, totalSamples - 1 - i, gain)
-        }
-        return out
-    }
-
-    private fun scaleSample(buf: ByteArray, sampleIndex: Int, gain: Float) {
-        val idx = sampleIndex * 2
-        val lo = buf[idx].toInt() and 0xFF
-        val hi = buf[idx + 1].toInt()
-        val sample = ((hi shl 8) or lo).toShort()
-        val scaled = (sample * gain).toInt().toShort()
-        buf[idx] = (scaled.toInt() and 0xFF).toByte()
-        buf[idx + 1] = ((scaled.toInt() shr 8) and 0xFF).toByte()
-    }
-
+    // Ek jawab = Gemini ko ek hi request (free limit bachane ke liye)
     private fun split(text: String): List<String> {
-        val trimmed = text.trim()
-        if (trimmed.length <= 220) return listOf(trimmed)
-
-        val out = ArrayList<String>()
-        val sb = StringBuilder()
-        for (ch in trimmed) {
-            sb.append(ch)
-            val end = ch == '.' || ch == '?' || ch == '!' || ch == '।' || ch == '\n'
-            if (end && sb.length >= 180) {
-                out.add(sb.toString().trim())
-                sb.setLength(0)
-            }
-        }
-        val last = sb.toString().trim()
-        if (last.isNotEmpty()) out.add(last)
-        return out.filter { it.isNotEmpty() }
+        return listOf(text.trim())
     }
 
     private fun fetch(apiKey: String, text: String): Pair<ByteArray, Int> {
@@ -179,8 +184,7 @@ object GeminiVoice {
         val genConfig = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
             .put("speechConfig", speechConfig)
-        val promptText = if (STYLE.isNotEmpty()) STYLE + text else text
-        val part = JSONObject().put("text", promptText)
+        val part = JSONObject().put("text", STYLE + text)
         val content = JSONObject().put("parts", JSONArray().put(part))
         val body = JSONObject()
             .put("contents", JSONArray().put(content))

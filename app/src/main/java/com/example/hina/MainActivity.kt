@@ -82,10 +82,10 @@ class MainActivity : Activity(), RecognitionListener {
     )
 
     private val greetings = listOf(
-        "Ji NAME! Aaj kya hukum hai?",
-        "Namaste NAME! Bataiye, aaj kya karna hai?",
-        "Ji NAME, main bilkul ready hoon! Aaj kya kaam hai?",
-        "Hello NAME! Kaise hain aap? Boliye kya madad karun?"
+        "Ji NAME, namaste! Boliye, aaj kya karna hai?",
+        "Ji NAME, Hina haazir hai. Hukum kijiye!",
+        "Namaste NAME! Aap kaise hain? Aaj kya karna hai?",
+        "Ji NAME, main taiyaar hoon. Aaj padhai se shuru karein?"
     )
 
     private val greetWords = setOf(
@@ -426,7 +426,7 @@ class MainActivity : Activity(), RecognitionListener {
 
         updateHeader()
         avatar.happy()
-        avatar.say("Hello! Main Hina hoon")
+        avatar.say("Ji Boss, Hina haazir hai!")
 
         tts = TextToSpeech(this) { st ->
             if (st == TextToSpeech.SUCCESS) {
@@ -496,30 +496,30 @@ class MainActivity : Activity(), RecognitionListener {
     private fun onStudyClick() {
         if (mode == "study") {
             setMode("normal")
-            show("Study mode band. Ab normal baat karte hain!")
+            show("Ji Boss, study mode band. Ab normal baat karte hain.")
             return
         }
         setMode("study")
         listenAfter = true
-        show("Study mode on! Kaunsa subject ya topic padhna hai?")
+        show("Ji Boss, study mode on! Kaunsa subject ya topic padhna hai?")
     }
 
     private fun onVentClick() {
         if (mode == "vent") {
             setMode("normal")
-            show("Theek hai, normal mode wapas. Main yahin hoon jab bhi baat karni ho.")
+            show("Ji Boss, normal mode wapas. Main yahin hoon, jab bhi baat karni ho.")
             return
         }
         setMode("vent")
         listenAfter = true
-        show("Main sun rahi hoon. Bolo, kya chal raha hai?")
+        show("Ji Boss, main sun rahi hoon. Boliye, kya chal raha hai?")
     }
 
     private fun onMusicClick() {
         resetFlow()
         state = 5
         listenAfter = true
-        show("Kaunsa gaana chalau? Naam bolo.")
+        show("Ji Boss, kaunsa gaana chalau? Naam boliye.")
     }
 
     // ---------- Gallery se avatar images ----------
@@ -633,7 +633,12 @@ class MainActivity : Activity(), RecognitionListener {
             { rest ->
                 // Gemini awaaz nahi chali (limit ya internet): baaki phone ki awaaz mein
                 runOnUiThread {
-                    status.text = "Gemini awaaz nahi chali (" + GeminiVoice.lastError + "). Phone ki awaaz chal rahi hai."
+                    val why = if (GeminiVoice.lastError == "error 429") {
+                        "Gemini ki free limit khatam, thodi der baad wapas aayegi"
+                    } else {
+                        GeminiVoice.lastError
+                    }
+                    status.text = "Phone ki awaaz chal rahi hai (" + why + ")"
                     tts?.speak(rest, TextToSpeech.QUEUE_FLUSH, null, "hina")
                 }
             },
@@ -847,7 +852,7 @@ class MainActivity : Activity(), RecognitionListener {
         if (p.first.isEmpty()) {
             state = 1
             listenAfter = true
-            return "Kisko bhejna hai?"
+            return "Ji Boss, kisko bhejna hai?"
         }
         return resolveName(p.first)
     }
@@ -856,7 +861,7 @@ class MainActivity : Activity(), RecognitionListener {
         val t = s.trim()
         if (cancelWords.contains(t)) {
             resetFlow()
-            return "Theek hai, cancel kar diya"
+            return "Ji Boss, cancel kar diya."
         }
         if (state == 5) {
             var q = extractQuery(s)
@@ -886,10 +891,10 @@ class MainActivity : Activity(), RecognitionListener {
                 "com.whatsapp"
             )
             resetFlow()
-            return "WhatsApp khol diya. Message likha hua hai, bas send dabao."
+            return "Ji Boss, WhatsApp khol diya. Message likha hua hai, bas send dabaiye."
         }
         resetFlow()
-        return "Theek hai, message nahi bheja."
+        return "Ji Boss, message nahi bheja."
     }
 
     // ---------- Main commands ----------
@@ -912,7 +917,7 @@ class MainActivity : Activity(), RecognitionListener {
                     AudioManager.ADJUST_RAISE,
                     AudioManager.FLAG_SHOW_UI
                 )
-                return "Volume badha diya"
+                return "Ji Boss, volume badha diya."
             }
             if (down.any { s.contains(it) }) {
                 am.adjustStreamVolume(
@@ -920,7 +925,7 @@ class MainActivity : Activity(), RecognitionListener {
                     AudioManager.ADJUST_LOWER,
                     AudioManager.FLAG_SHOW_UI
                 )
-                return "Volume kam kar diya"
+                return "Ji Boss, volume kam kar diya."
             }
         }
 
@@ -965,10 +970,10 @@ class MainActivity : Activity(), RecognitionListener {
                 val launch = packageManager.getLaunchIntentForPackage(app.second)
                 if (launch != null) {
                     startActivity(launch)
-                    return app.first + " khol diya"
+                    return "Ji Boss, " + app.first + " khol diya."
                 }
             }
-            return "Mujhe woh app nahi mila"
+            return "Maaf kijiye Boss, mujhe woh app nahi mila."
         }
 
         val tokens = tokensOf(s)
