@@ -623,6 +623,7 @@ class MainActivity : Activity(), RecognitionListener {
         avatar.setMood(3)
         val key = prefs().getString("gkey", "") ?: ""
         if (key.isEmpty()) {
+            status.text = "Gemini key nahi mili, phone ki awaaz chal rahi hai. Settings mein key save karo."
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hina")
             return
         }
@@ -631,7 +632,10 @@ class MainActivity : Activity(), RecognitionListener {
             key, text,
             { rest ->
                 // Gemini awaaz nahi chali (limit ya internet): baaki phone ki awaaz mein
-                runOnUiThread { tts?.speak(rest, TextToSpeech.QUEUE_FLUSH, null, "hina") }
+                runOnUiThread {
+                    status.text = "Gemini awaaz nahi chali (" + GeminiVoice.lastError + "). Phone ki awaaz chal rahi hai."
+                    tts?.speak(rest, TextToSpeech.QUEUE_FLUSH, null, "hina")
+                }
             },
             {
                 runOnUiThread {

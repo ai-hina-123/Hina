@@ -19,6 +19,10 @@ object GeminiVoice {
     @Volatile
     private var generation = 0
 
+    // Aakhri galti ka naam (screen par dikhane ke liye)
+    @Volatile
+    var lastError: String = ""
+
     private class Piece(val pcm: ByteArray?, val failedText: String?, val rate: Int)
 
     // Chal rahi awaaz rok deta hai
@@ -29,6 +33,7 @@ object GeminiVoice {
     fun speak(apiKey: String, text: String, onFail: (String) -> Unit, onDone: () -> Unit) {
         generation++
         val my = generation
+        lastError = ""
         val chunks = split(text)
         val queue = LinkedBlockingQueue<Piece>()
 
@@ -40,6 +45,7 @@ object GeminiVoice {
                     val r = fetch(apiKey, chunks[i])
                     queue.put(Piece(r.first, null, r.second))
                 } catch (e: Exception) {
+                    lastError = e.message ?: e.javaClass.simpleName
                     val rest = chunks.subList(i, chunks.size).joinToString(" ")
                     queue.put(Piece(null, rest, 24000))
                     return@Thread
