@@ -18,6 +18,10 @@ object GeminiVoice {
     @Volatile
     private var generation = 0
 
+    @Volatile
+    var lastError: String = ""
+        private set
+
     private class Piece(val pcm: ByteArray?, val failedText: String?, val rate: Int)
 
     fun stop() {
@@ -25,6 +29,7 @@ object GeminiVoice {
     }
 
     fun speak(apiKey: String, text: String, onFail: (String) -> Unit, onDone: () -> Unit) {
+        lastError = ""
         generation++
         val my = generation
         val chunks = split(text)
@@ -38,6 +43,7 @@ object GeminiVoice {
                     val cleanPcm = applyFade(r.first, r.second)
                     queue.put(Piece(cleanPcm, null, r.second))
                 } catch (e: Exception) {
+                    lastError = e.message ?: e.javaClass.simpleName
                     val rest = chunks.subList(i, chunks.size).joinToString(" ")
                     queue.put(Piece(null, rest, 24000))
                     return@Thread
