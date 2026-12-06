@@ -82,12 +82,10 @@ class MainActivity : Activity(), RecognitionListener {
     )
 
     private val greetings = listOf(
-        private val greetings = listOf(
-    "Ji NAME! Aaj kya hukum hai?",
-    "Namaste NAME! Bataiye, aaj kya karna hai?",
-    "Ji NAME, main bilkul ready hoon! Aaj kya kaam hai?",
-    "Hello NAME! Kaise hain aap? Boliye kya madad karun?"
-)
+        "Ji NAME! Aaj kya hukum hai?",
+        "Namaste NAME! Bataiye, aaj kya karna hai?",
+        "Ji NAME, main bilkul ready hoon! Aaj kya kaam hai?",
+        "Hello NAME! Kaise hain aap? Boliye kya madad karun?"
     )
 
     private val greetWords = setOf(
