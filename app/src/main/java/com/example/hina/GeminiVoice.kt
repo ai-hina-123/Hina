@@ -14,7 +14,7 @@ object GeminiVoice {
     // Awaaz ya model badalna ho toh sirf yeh 3 lines badlo
     const val MODEL = "gemini-3.8-flash-lite-tts"
     const val VOICE = "Achernar"
-    const val STYLE = "Say in a soft, calm, gentle, sweet voice: "
+    const val STYLE = ""
 
     @Volatile
     private var generation = 0
